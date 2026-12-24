@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#
+# bundle — `bundle install` / `bundle update`（と、引数なしの `bundle`）を、bundle-share 経由に置き換える薄いラッパー。
+#
+#   PATH で、本物の bundle（rbenv の shim など）より前に置く（例: ~/.local/bin/bundle にリンク）。
+#   次の場合は、何もせず、本物の bundle をそのまま実行する:
+#     - install / update 以外のサブコマンド（exec、check、info、show など）
+#     - bundle-share の内部からの呼び出し（BUNDLE_SHARE_ACTIVE が設定されている）
+#     - BUNDLE_SHARE_DISABLE が設定されている（一時的に、このラッパーを使わない）
+#     - bundle-share が PATH にない、またはカレントディレクトリに Gemfile がない
+#   共有してよいか（path 設定、BUNDLE_CLEAN など）は、bundle-share が判定する。共有できなければ、通常の bundle と同じ動作になる。
+#
+set -u
+
+# PATH の中で、このラッパー以外の、最初の bundle を探す
+find_real_bundle() {
+  local d c oldifs="$IFS"
+  IFS=:
+  for d in $PATH; do
+    [ -n "$d" ] || continue
+    c="$d/bundle"
+    if [ -x "$c" ] && [ ! -d "$c" ] && [ ! "$c" -ef "$0" ]; then
+      IFS="$oldifs"
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  IFS="$oldifs"
+  return 1
+}
+
+real=$(find_real_bundle) || { echo "bundle: 本物の bundle が PATH に見つからない" >&2; exit 127; }
+
+if [ -n "${BUNDLE_SHARE_ACTIVE:-}" ] || [ -n "${BUNDLE_SHARE_DISABLE:-}" ]; then
+  exec "$real" "$@"
+fi
+
+if [ "$#" -eq 0 ]; then
+  sub=install
+else
+  sub=$1
+fi
+
+case "$sub" in
+  install|update) ;;
+  *) exec "$real" "$@" ;;
+esac
+
+command -v bundle-share >/dev/null 2>&1 || exec "$real" "$@"
+[ -f Gemfile ] || exec "$real" "$@"
+
+if [ "$#" -eq 0 ]; then
+  exec bundle-share install
+fi
+exec bundle-share "$@"

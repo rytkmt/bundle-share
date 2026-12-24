@@ -1,0 +1,415 @@
+#!/usr/bin/env bash
+#
+# bundle-share — gem をリポジトリ単位のキャッシュとハードリンクで共有する。
+#
+#   キャッシュ: ${XDG_CACHE_HOME:-~/.cache}/bundle-cache/<リポジトリ名>-<チェックサム>
+#     （チェックサムは、origin の URL から作る。origin がなければ、リポジトリの場所から作る。
+#       同じリポジトリの worktree や、別々のディレクトリへの clone は、同じキャッシュを使う。同じ名前の別のリポジトリとは混ざらない）
+#   各作業ディレクトリ（worktree や clone）の vendor/bundle は、キャッシュからハードリンクで複製した実ファイル。
+#   そのため、ディスクは共有され、vendor/bundle にはその作業ディレクトリの gem だけが見える
+#   （BUNDLE_CLEAN=true の clean が外すのは作業ディレクトリ側のリンクだけで、キャッシュ側の実体は残る）。
+#
+# 使い方:
+#   bundle-share seed           # キャッシュから vendor/bundle を作る（vendor/bundle が既にあれば何もしない）
+#   bundle-share sync           # vendor/bundle にある新しい gem を、キャッシュへ反映する
+#   bundle-share prune [-n] [--days N]
+#                               # どの作業ディレクトリからも使われなくなって N 日（既定 14）以上の gem を、キャッシュから消す。
+#                               # リポジトリの移動や削除で、どこからも使われなくなったキャッシュも消す。-n は、消す対象の表示だけ
+#   bundle-share cache-dir      # このディレクトリが使うキャッシュの場所を表示する
+#   bundle-share <args...>      # seed → bundle <args...> → sync（bundle が成功したときだけ）→ prune（3時間に1回、バックグラウンド）
+#                               # 例: bundle-share install / bundle-share update rails --conservative
+#
+# 共有するのは、次をすべて満たすときだけ（満たさなければ、通常の bundle と同じ動作）:
+#   - Gemfile があり、BUNDLE_GEMFILE が設定されているなら、それがカレントディレクトリの Gemfile を指す
+#   - bundle の path 設定が vendor/bundle で、vendor/bundle が symlink でない
+#   - seed は、BUNDLE_CLEAN が true（不要な gem を、clean で外すため）
+#   - キャッシュと同じファイルシステムにある。キャッシュの置き場が自分の所有で、symlink でない
+#
+# 環境変数:
+#   BUNDLE_SHARE_PRUNE_DAYS     prune の猶予日数（整数。既定 14）
+#   BUNDLE_SHARE_PRUNE_MINUTES  自動 prune の間隔（分。整数。既定 180）
+#
+# 注意:
+#   - ハードリンクなので、作業ディレクトリ内の gem のファイルを直接編集すると、共有先にも影響する
+#   - prune は、ハードリンク数（キャッシュ以外のリンクがあるか）と ctime で判定するため、
+#     GNU cp（ハードリンク方式）でのみ動く。macOS（cp -Rc のクローン方式。未検証）では動かない
+#
+set -euo pipefail
+
+target="vendor/bundle"
+
+# 整数だけか
+is_uint() {
+  case "$1" in
+    ''|*[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# 10 進数として読む（先頭のゼロを、8 進数として扱わない）
+to_dec() { printf '%d\n' "$((10#$1))"; }
+
+# git の共通ディレクトリ（worktree でも、本体の .git）の、絶対パス
+git_common_dir() {
+  local d
+  d=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
+  (cd "$d" 2>/dev/null && pwd -P)
+}
+
+# origin の URL を、比べられる形にする（認証情報、スキーム、末尾の .git と / を外す。git@host:owner/repo は host/owner/repo にする）。
+# 同じリポジトリを、HTTPS と SSH の別々の形で clone しても、同じ値になる
+normalize_remote() {
+  local u="$1" hostpart rest
+  u=${u%/}
+  u=${u%.git}
+  case "$u" in
+    *://*) u=${u#*://} ;;
+  esac
+  # 最初の / より前（ホストの部分）に @ があれば、そこまで（ユーザー名やトークン）を外す
+  hostpart=${u%%/*}
+  case "$hostpart" in
+    *@*) u=${u#*@}; hostpart=${u%%/*} ;;
+  esac
+  # git@host:owner/repo（scp 形式）と、host:port/... の : を / にそろえる
+  case "$hostpart" in
+    *:*) rest=${u#*:}; u="${u%%:*}/${rest}"; hostpart=${u%%/*} ;;
+  esac
+  # ホスト名は、大文字と小文字を区別しない
+  case "$u" in
+    */*) u="$(printf '%s' "$hostpart" | tr 'A-Z' 'a-z')/${u#*/}" ;;
+  esac
+  printf '%s\n' "$u"
+}
+
+# キャッシュの名前: <リポジトリ名>-<チェックサム>。
+# - origin があれば、その URL から作る。同じリポジトリを、別々のディレクトリに clone しても、同じキャッシュを使う
+# - origin がなければ、リポジトリの場所（git の共通ディレクトリ）から作る。worktree は、本体と同じキャッシュを使う
+# - git の外なら、カレントディレクトリから作る
+# 名前は、パスとして安全な文字だけにする（空白、/、; などは _ にする。. で始まる名前（. や ..）は、_ を前に付ける）。
+# URL そのものは、キャッシュの名前に入れない（トークンなどが含まれうるため。チェックサムにだけ使う）
+cache_key() {
+  local common src name url
+  # git remote get-url は、url.<base>.insteadOf の書き換えを反映した URL を返す（別名で clone しても、そろう）
+  if url=$(git remote get-url origin 2>/dev/null) && [ -n "$url" ]; then
+    src="remote:$(normalize_remote "$url")"
+    name=$(basename "${src#remote:}")
+  elif common=$(git_common_dir); then
+    case "$common" in
+      */.git) src=$(dirname "$common") ;;
+      *) src="$common" ;;
+    esac
+    name=$(basename "$src")
+  else
+    src=$(pwd -P)
+    name=$(basename "$src")
+  fi
+  name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')
+  case "$name" in
+    ''|.*) name="_$name" ;;
+  esac
+  printf '%s-%s\n' "$name" "$(printf '%s' "$src" | cksum | cut -d' ' -f1)"
+}
+
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/bundle-cache"
+key=$(cache_key)
+cache_dir="$cache_root/$key"
+# ロックなどは、キャッシュの外の .state に置く（キャッシュの名前は . で始まらないので、衝突しない。
+# seed で vendor/bundle へ複製されることもない）
+state_dir="$cache_root/.state"
+lock_dir="$state_dir/$key.lock"
+prune_stamp="$state_dir/$key.prune-stamp"
+prune_log="$state_dir/$key.prune.log"
+lock_held=0
+
+is_gnu_cp() { cp --version >/dev/null 2>&1; }
+
+# 既存のファイルを上書きしない cp のオプション（GNU cp 9.2 以降は --update=none。-n は、将来の動作が変わる予告がある）
+noclobber_flag() {
+  if cp --help 2>/dev/null | grep -q -- '--update\[=UPDATE\]'; then
+    printf '%s\n' "--update=none"
+  else
+    printf '%s\n' "-n"
+  fi
+}
+
+# ファイルシステムの識別子（GNU stat と BSD stat の両方に対応）
+dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
+
+# bundle の有効な設定（環境変数、ローカル、グローバルの順。Bundler 自身に読ませる）。取れなければ空
+cfg_loaded=0
+cfg_path=""
+cfg_clean=""
+load_bundler_config() {
+  [ "$cfg_loaded" -eq 1 ] && return 0
+  cfg_loaded=1
+  local out
+  out=$(ruby -rbundler -e 'begin; s = Bundler.settings; print s[:path].to_s, "\n", s[:clean].to_s; rescue Exception; end' 2>/dev/null) || out=""
+  cfg_path=$(printf '%s\n' "$out" | sed -n 1p)
+  cfg_clean=$(printf '%s\n' "$out" | sed -n 2p)
+}
+
+# キャッシュの置き場を用意する。自分の所有で、symlink でないことを確かめ、権限を 700 にする
+# （ほかのユーザーが、キャッシュに gem を差し込めないように）
+share_reason=""
+cache_root_ok() {
+  mkdir -p "$cache_root" 2>/dev/null || { share_reason="キャッシュの置き場を作れない"; return 1; }
+  if [ -L "$cache_root" ] || [ ! -O "$cache_root" ] || [ -L "$cache_dir" ]; then
+    share_reason="キャッシュの置き場が、自分の所有でないか、symlink である"
+    return 1
+  fi
+  chmod 700 "$cache_root" 2>/dev/null || { share_reason="キャッシュの置き場の権限を変えられない"; return 1; }
+  mkdir -p "$state_dir"
+}
+
+# 共有してよいか。$1 = seed / sync。だめなら、理由を share_reason に入れて 1 を返す
+# Gemfile の場所は、カレントディレクトリに限る（BUNDLE_GEMFILE が別の場所を指すと、path の基準が変わるため）
+share_ready() {
+  if [ ! -f Gemfile ]; then share_reason="カレントディレクトリに Gemfile がない"; return 1; fi
+  if [ -n "${BUNDLE_GEMFILE:-}" ] && [ ! "$BUNDLE_GEMFILE" -ef Gemfile ]; then
+    share_reason="BUNDLE_GEMFILE が、カレントディレクトリの Gemfile でない"; return 1
+  fi
+  if [ -L vendor ] || [ -L "$target" ]; then share_reason="vendor か vendor/bundle が symlink である"; return 1; fi
+  load_bundler_config
+  case "$cfg_path" in
+    vendor/bundle|vendor/bundle/|./vendor/bundle|"$PWD/vendor/bundle"|"$(pwd -P)/vendor/bundle") ;;
+    *) share_reason="bundle の path 設定が vendor/bundle でない（${cfg_path:-未設定}）"; return 1 ;;
+  esac
+  if [ "$1" = seed ] && [ "$cfg_clean" != true ]; then
+    share_reason="BUNDLE_CLEAN が true でない（不要な gem が残る）"
+    return 1
+  fi
+  cache_root_ok || return 1
+  if [ -z "$(dev_of "$cache_root")" ] || [ "$(dev_of "$cache_root")" != "$(dev_of .)" ]; then
+    share_reason="キャッシュと別のファイルシステムである"
+    return 1
+  fi
+}
+
+release_lock() {
+  if [ "$lock_held" -eq 1 ]; then
+    rmdir "$lock_dir" 2>/dev/null || true
+    lock_held=0
+  fi
+}
+
+# ロックを取る。$1 = 待つ秒数（0 なら待たない）。取れなければ 1 を返す
+acquire_lock() {
+  local wait_sec="$1" tries i=0
+  tries=$((wait_sec * 5))
+  mkdir -p "$state_dir"
+  while :; do
+    if mkdir "$lock_dir" 2>/dev/null; then
+      lock_held=1
+      trap release_lock EXIT
+      return 0
+    fi
+    # 60 分以上前のロックは、残骸とみなして外す。外せない（空でないなど）なら、諦める
+    if [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +60 -print 2>/dev/null)" ]; then
+      rmdir "$lock_dir" 2>/dev/null || return 1
+      continue
+    fi
+    [ "$i" -ge "$tries" ] && return 1
+    i=$((i + 1))
+    sleep 0.2
+  done
+}
+
+# $1 の中身を、$2 へハードリンクで複製する（既存ファイルは上書きしない）
+link_merge() {
+  local src="$1" dst="$2" nc
+  mkdir -p "$dst"
+  if is_gnu_cp; then
+    nc=$(noclobber_flag)
+    if ! cp -al "$nc" "$src/." "$dst/" 2>/dev/null; then
+      echo "bundle-share: ハードリンクを作れないファイルがあったため、コピーで補った（その分は共有されない）" >&2
+      cp -a "$nc" "$src/." "$dst/" 2>/dev/null || true
+    fi
+  else
+    # macOS（未検証）: クローン（APFS の clonefile）。だめなら通常のコピー
+    cp -Rcn "$src/." "$dst/" 2>/dev/null || cp -Rn "$src/." "$dst/" 2>/dev/null || true
+  fi
+}
+
+cmd_seed() {
+  if ! share_ready seed; then
+    echo "bundle-share: ${share_reason}ため、seed を省略" >&2
+    return 0
+  fi
+  if [ -d "$target" ] && [ -n "$(ls -A "$target" 2>/dev/null)" ]; then
+    echo "bundle-share: $target は既にあるため、seed を省略" >&2
+    return 0
+  fi
+  acquire_lock 60 || { echo "bundle-share: ロックが取れない: $lock_dir" >&2; return 1; }
+  mkdir -p vendor "$cache_dir" || { release_lock; echo "bundle-share: ディレクトリを作れない" >&2; return 1; }
+  link_merge "$cache_dir" "$target" || { release_lock; return 1; }
+  release_lock
+  echo "bundle-share: seed $cache_dir -> $target" >&2
+}
+
+cmd_sync() {
+  if ! share_ready sync; then
+    echo "bundle-share: ${share_reason}ため、sync を省略" >&2
+    return 0
+  fi
+  [ -d "$target" ] || { echo "bundle-share: $target がない" >&2; return 1; }
+  acquire_lock 60 || { echo "bundle-share: ロックが取れない: $lock_dir" >&2; return 1; }
+  mkdir -p "$cache_dir" || { release_lock; echo "bundle-share: ディレクトリを作れない" >&2; return 1; }
+  link_merge "$target" "$cache_dir" || { release_lock; return 1; }
+  release_lock
+  echo "bundle-share: sync $target -> $cache_dir" >&2
+}
+
+# どの worktree からも使われなくなって N 日以上の gem を、キャッシュから消す。
+# 「使われている」= キャッシュ以外からのハードリンクがある。
+# 「使われなくなった時期」= リンク数が減った時の ctime（inode の変更時刻）。
+cmd_prune() {
+  local dry=0 quiet=0 days="${BUNDLE_SHARE_PRUNE_DAYS:-14}" arg
+  while [ $# -gt 0 ]; do
+    arg="$1"; shift
+    case "$arg" in
+      -n|--dry-run) dry=1 ;;
+      -q|--quiet) quiet=1 ;;
+      --days) days="${1:?--days には日数が必要}"; shift ;;
+      *) echo "unknown option: $arg" >&2; return 2 ;;
+    esac
+  done
+  is_uint "$days" || { echo "bundle-share: 日数は整数（9 桁まで）で指定する: $days" >&2; return 2; }
+  [ "${#days}" -le 9 ] || { echo "bundle-share: 日数は整数（9 桁まで）で指定する: $days" >&2; return 2; }
+  days=$(to_dec "$days")
+  if ! is_gnu_cp; then
+    echo "bundle-share: prune は、ハードリンク方式（GNU cp）でのみ対応" >&2
+    return 1
+  fi
+  cache_root_ok || { echo "bundle-share: ${share_reason}ため、prune を省略" >&2; return 1; }
+  [ -d "$cache_dir" ] || [ -n "$(ls -A "$cache_root" 2>/dev/null)" ] || return 0
+  # 待たない。他が使っているなら、今回は省略
+  acquire_lock 0 || { [ "$quiet" -eq 1 ] || echo "bundle-share: 他が処理中のため、prune を省略" >&2; return 0; }
+
+  local real_cache total_kb=0 count=0 rubydir kind unit name kb real_unit
+  real_cache=$(cd -P "$cache_dir" 2>/dev/null && pwd) || real_cache=""
+  for rubydir in "$cache_dir"/ruby/*/; do
+    [ -n "$real_cache" ] || break
+    [ -d "$rubydir" ] || continue
+    for kind in gems bundler/gems; do
+      [ -d "$rubydir$kind" ] || continue
+      for unit in "$rubydir$kind"/*/; do
+        [ -d "$unit" ] || continue
+        unit=${unit%/}
+        name=${unit##*/}
+        [ -n "$name" ] || continue
+        [ ! -L "$unit" ] || continue
+        # 途中に symlink があって、実体がキャッシュの外にあるものは、触らない
+        real_unit=$(cd -P "$unit" 2>/dev/null && pwd) || continue
+        case "$real_unit" in
+          "$real_cache"/*) ;;
+          *) continue ;;
+        esac
+        # キャッシュ以外からのリンクが、1つでもあれば、使用中
+        [ -z "$(find "$unit" -type f -links +1 -print -quit)" ] || continue
+        # 猶予期間内に、リンク数が減った（=使われなくなった）ものは、残す（分で判定。-ctime は日の切り捨てで、0 日を正しく扱えない）
+        if [ "$days" -gt 0 ]; then
+          [ -z "$(find "$unit" -type f -cmin -"$((days * 1440))" -print -quit)" ] || continue
+        fi
+        kb=$(du -sk "$unit" | cut -f1)
+        total_kb=$((total_kb + kb))
+        count=$((count + 1))
+        [ "$quiet" -eq 1 ] || printf '  %s  (%s KB)\n' "${unit#"$cache_dir"/}" "$kb"
+        if [ "$dry" -eq 0 ]; then
+          rm -rf "$unit"
+          rm -f "${rubydir}specifications/$name.gemspec" "${rubydir}cache/$name.gem"
+          rm -rf "${rubydir}"extensions/*/*/"$name"
+        fi
+      done
+    done
+  done
+  release_lock
+
+  # 孤児になったキャッシュ（リポジトリを移動・削除して、キーが変わったもの）を消す。
+  # 「中のどのファイルにも、キャッシュ以外からのリンクがなく、猶予期間を過ぎた」キャッシュだけが対象。
+  # .state のロックが取れないもの（使用中）は、触らない
+  local other other_key other_lock real_root
+  real_root=$(cd -P "$cache_root" && pwd)
+  for other in "$cache_root"/*/; do
+    [ -d "$other" ] || continue
+    other=${other%/}
+    other_key=${other##*/}
+    [ "$other_key" != "$key" ] || continue
+    [ ! -L "$other" ] || continue
+    case "$(cd -P "$other" 2>/dev/null && pwd)" in
+      "$real_root"/*) ;;
+      *) continue ;;
+    esac
+    # 先にロックを取り、そのあとで使用中かを判定する（判定とロックの間に、seed が入り込まないように）
+    other_lock="$state_dir/$other_key.lock"
+    mkdir "$other_lock" 2>/dev/null || continue
+    if [ -n "$(find "$other" -type f -links +1 -print -quit)" ] \
+      || { [ "$days" -gt 0 ] && [ -n "$(find "$other" -cmin -"$((days * 1440))" -print -quit)" ]; }; then
+      rmdir "$other_lock" 2>/dev/null || true
+      continue
+    fi
+    kb=$(du -sk "$other" | cut -f1)
+    total_kb=$((total_kb + kb))
+    count=$((count + 1))
+    [ "$quiet" -eq 1 ] || printf '  %s/  (%s KB。どこからも使われていないキャッシュ)\n' "$other_key" "$kb"
+    if [ "$dry" -eq 0 ]; then
+      rm -rf "$other"
+      rm -f "$state_dir/$other_key.prune-stamp" "$state_dir/$other_key.prune.log"
+    fi
+    rmdir "$other_lock" 2>/dev/null || true
+  done
+
+  if [ "$quiet" -eq 1 ]; then
+    printf '%s prune: %s 件（約 %s MB）%s\n' "$(date '+%F %T')" "$count" "$((total_kb / 1024))" \
+      "$([ "$dry" -eq 1 ] && echo ' [dry-run]')"
+  else
+    echo "bundle-share: 対象 $count 件（約 $((total_kb / 1024)) MB）$([ "$dry" -eq 1 ] && echo ' [dry-run: 削除していない]')" >&2
+  fi
+}
+
+# 一定間隔（既定 3 時間）に1回、prune をバックグラウンドで投げる
+maybe_auto_prune() {
+  is_gnu_cp || return 0
+  [ -d "$cache_dir" ] || return 0
+  cache_root_ok || return 0
+  local minutes="${BUNDLE_SHARE_PRUNE_MINUTES:-180}"
+  if is_uint "$minutes" && [ "${#minutes}" -le 9 ]; then
+    minutes=$(to_dec "$minutes")
+  else
+    echo "bundle-share: BUNDLE_SHARE_PRUNE_MINUTES が整数（9 桁まで）でないため、既定の 180 分を使う" >&2
+    minutes=180
+  fi
+  if [ -e "$prune_stamp" ] && [ -n "$(find "$prune_stamp" -mmin -"$minutes" -print 2>/dev/null)" ]; then
+    return 0
+  fi
+  touch "$prune_stamp"
+  ( "$0" prune --quiet </dev/null >>"$prune_log" 2>&1 & )
+}
+
+cmd_run() {
+  local rc=0
+  # 共有の処理（seed / sync）に失敗しても、bundle 自体は、必ず実行する（bundle-share を使わない場合と、結果を変えない）
+  cmd_seed || echo "bundle-share: seed に失敗したため、共有せずに続行" >&2
+  BUNDLE_SHARE_ACTIVE=1 command bundle "$@" || rc=$?
+  # 失敗した bundle の途中の状態を、キャッシュへ入れない
+  if [ "$rc" -eq 0 ]; then
+    cmd_sync || true
+  else
+    echo "bundle-share: bundle が失敗したため、sync を省略" >&2
+  fi
+  maybe_auto_prune || true
+  return "$rc"
+}
+
+# 先頭のコメント（使い方）を表示する
+cmd_help() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+case "${1:-}" in
+  seed) cmd_seed ;;
+  sync) cmd_sync ;;
+  prune) shift; cmd_prune "$@" ;;
+  cache-dir) printf '%s\n' "$cache_dir" ;;
+  -h|--help|help|"") cmd_help ;;
+  *) cmd_run "$@" ;;
+esac
