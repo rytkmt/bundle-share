@@ -7,7 +7,7 @@
 - `git worktree add` で、1つのリポジトリから複数の worktree を作る
 - 同じリポジトリを、`git clone` で、別々のディレクトリに複数 clone する
 
-図を使った説明は [docs/index.html](docs/index.html)（ブラウザで開く）。
+図を使った説明は [説明ページ](https://rytkmt.github.io/bundle-share/)。
 
 > このツールは、作者が自分の環境を整えるために作ったものです。仕様は、予告なく変わることがあります。そのまま使い続けるより、必要に応じて fork して、自分の環境に合わせて使ってください。
 
@@ -65,7 +65,7 @@ Docker などのコンテナの中では多くの場合、コンテナ用の別�
 
 ## 導入
 
-詳しい手順は [docs/index.html](docs/index.html) の「導入の手順」。
+詳しい手順は [説明ページ](https://rytkmt.github.io/bundle-share/#setup) の「導入の手順」。
 
 1. 前提を確かめる: キャッシュの置き場（既定は `~/.cache`）とプロジェクトが、同じファイルシステムにあること（`stat -c %d ~/.cache <プロジェクト>` の数字が同じ）。
 2. スクリプトを置く
