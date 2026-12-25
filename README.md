@@ -30,6 +30,12 @@ bundle-share は、gem の実体をリポジトリ単位のキャッシュに1�
 - `seed` の直後は、キャッシュの全 gem が入る。続く `bundle install` の clean（`BUNDLE_CLEAN=true`）が、その作業ディレクトリに不要な gem を外す。外れるのは作業ディレクトリ側のリンクだけで、キャッシュ側の実体と、ほかの作業ディレクトリは影響を受けない。
 - `bundle install` / `bundle update` が成功したら、新しい gem をキャッシュへ反映する（`sync`）。失敗したときは、途中の状態をキャッシュへ入れない。
 
+### 通常の Bundler との違い（見た目）
+
+seed が走った直後の `bundle install`（新しい作業ディレクトリや、`vendor/bundle` を消して入れ直したとき）では、そのブランチで使わない gem が、`Removing rails (7.1.5)` のように、まとめて表示される。キャッシュの全部をいったん複製し、clean で不要なものを外しているためで、外れるのはその作業ディレクトリのリンクだけ（キャッシュの実体と、ほかの作業ディレクトリの gem は消えない）。
+
+`vendor/bundle` がすでにあるときは seed を省略するので、2回目以降の `bundle install` の表示は、通常の Bundler と同じ。
+
 ## 前提
 
 共有するのは、次をすべて満たすときだけ。満たさなければ、`seed` / `sync` を省略し、通常の `bundle` と同じ動作になる（理由を stderr に出す）。
@@ -37,8 +43,10 @@ bundle-share は、gem の実体をリポジトリ単位のキャッシュに1�
 - カレントディレクトリに `Gemfile` がある（プロジェクトのルートで実行する）。`BUNDLE_GEMFILE` が設定されているなら、それがカレントディレクトリの `Gemfile` を指す。
 - Bundler が実際に使う `path` 設定が `vendor/bundle` で、`vendor` / `vendor/bundle` が symlink でない。設定は、Bundler 自身（`ruby -rbundler`）に読ませる。
 - `seed` は、`BUNDLE_CLEAN` が `true`（不要な gem を clean で外すため）。
-- キャッシュと作業ディレクトリが、同じファイルシステムにある（違う場合の例: Docker のコンテナの中）。
+- キャッシュと作業ディレクトリが、同じファイルシステムにある（違う場合の例: キャッシュの置き場が、別のディスクや tmpfs にある）。
 - キャッシュの置き場（`bundle-cache`）が、自分の所有で、symlink でない。
+
+Docker などのコンテナの中では、多くの場合、コンテナ用の別の置き場（`BUNDLE_PATH`）を使うので、`path` の条件で共有しない（通常の `bundle` と同じ動作になり、ホストの `vendor/bundle` やキャッシュには書き込まない）。
 
 動作環境: bash、git、ruby（Bundler 同梱）、GNU の `cp` / `stat` / `find`（Linux）。macOS は、`cp -Rc`（clonefile）で代替するが、未検証。
 

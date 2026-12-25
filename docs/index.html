@@ -166,6 +166,14 @@
   別ブランチの古い gem が混ざって見えることはありません。
 </div>
 
+<div class="note">
+  <strong>通常の Bundler との違い（見た目）。</strong>
+  seed が走った直後の <code>bundle install</code>（新しい作業ディレクトリや、<code>vendor/bundle</code> を消して入れ直したとき）では、
+  そのブランチで使わない gem が <code>Removing rails (7.1.5)</code> のように、まとめて表示されます。
+  キャッシュの全部をいったん複製し、clean で不要なものを外しているためです。外れるのはその作業ディレクトリのリンクだけで、キャッシュの実体と、ほかの作業ディレクトリの gem は消えません。
+  <code>vendor/bundle</code> がすでにあるときは seed を省略するので、2回目以降の表示は、通常の Bundler と同じです。
+</div>
+
 <h2>処理の流れ</h2>
 <h3><code>bundle-share install</code>（または、ラッパー経由の <code>bundle install</code>）</h3>
 <div class="flow">
@@ -294,8 +302,8 @@ bundle-share prune -n</code></pre>
 
 <h3>Docker やサンドボックスの中で使う場合</h3>
 <p>
-  コンテナの中では、キャッシュと作業ディレクトリが別のファイルシステムになることが多く、その場合 bundle-share は共有をせず、通常の <code>bundle</code> と同じ動作になります。
-  コンテナに <code>vendor/bundle</code> への書き込みを許すと、ハードリンクの性質により、書き換えが同じリポジトリのほかの作業ディレクトリにも届く点に注意してください（「セキュリティ」を参照）。
+  コンテナの中では、多くの場合、コンテナ用の別の置き場（<code>BUNDLE_PATH</code>）に gem を入れるので、<code>path</code> の条件で、bundle-share は共有をせず、通常の <code>bundle</code> と同じ動作になります（ホストの <code>vendor/bundle</code> やキャッシュには書き込みません）。
+  コンテナが <code>vendor/bundle</code> をそのまま使い、そこへの書き込みを許す構成では、ハードリンクの性質により、書き換えが同じリポジトリのほかの作業ディレクトリにも届く点に注意してください（「セキュリティ」を参照）。
 </p>
 
 <h3>やめるとき</h3>
@@ -332,7 +340,7 @@ bundle-share prune -n      <span class="cmt"># 掃除の対象を確認（-n な
     <ul>
       <li>プロジェクトのルート（<code>Gemfile</code> のあるディレクトリ）で実行する</li>
       <li>Bundler が実際に使う <code>path</code> が <code>vendor/bundle</code>（seed は、さらに <code>BUNDLE_CLEAN</code> が <code>true</code>）</li>
-      <li>キャッシュと作業ディレクトリが、同じファイルシステムにある（Docker のコンテナの中などは、共有しない）</li>
+      <li>キャッシュと作業ディレクトリが、同じファイルシステムにある（違えば、共有しない）</li>
     </ul>
   </li>
   <li>動作環境は Linux（GNU の <code>cp</code> / <code>stat</code> / <code>find</code>）、git、ruby（Bundler の設定を読むため）。macOS は、クローン（<code>cp -Rc</code>）で代替しますが、未検証です。prune は Linux のみです。</li>
