@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bundle-share — 作業ディレクトリ間で gem を共有する</title>
+<title>bundle-share：作業ディレクトリ間で gem を共有する</title>
 <style>
   :root {
     --fg: #1f2933; --muted: #5f6b7a; --bg: #ffffff; --panel: #f5f7fa; --line: #d9e0e8;
@@ -19,6 +19,8 @@
   header .inner, main { max-width: 960px; margin: 0 auto; }
   header h1 { margin: 0 0 8px; font-size: 2.2rem; letter-spacing: .02em; }
   header p { margin: 0; font-size: 1.1rem; opacity: .95; }
+  nav.toc { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; margin: 24px 0 0; font-size: .95rem; }
+  nav.toc a { color: var(--accent2); text-decoration: none; margin-right: 14px; white-space: nowrap; }
   main { padding: 8px 24px 64px; }
   h2 { margin: 48px 0 12px; font-size: 1.5rem; border-bottom: 2px solid var(--line); padding-bottom: 6px; }
   h3 { margin: 28px 0 8px; font-size: 1.15rem; }
@@ -31,9 +33,8 @@
   .cmt { color: #8b98a9; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 16px 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  .card h4 { margin: 0 0 4px; font-size: 1rem; }
   .card p { margin: 0; font-size: .95rem; color: var(--muted); }
-  .num { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
+  .num { font-size: 1.4rem; font-weight: 700; color: var(--accent); }
   table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: .95rem; }
   th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
   th { background: var(--panel); }
@@ -45,12 +46,28 @@
   .box.good h4 { color: var(--ok); }
   .diagram svg { width: 100%; height: auto; display: block; }
   .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 16px 0; }
-  .step { flex: 1 1 150px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; position: relative; }
+  .step { flex: 1 1 150px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
   .step b { display: block; color: var(--accent2); font-family: Menlo, Consolas, monospace; }
   .step span { font-size: .9rem; color: var(--muted); }
   .arrow { align-self: center; color: var(--muted); font-size: 1.4rem; }
   .note { border-left: 4px solid var(--warn); background: #fff8f0; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 14px 0; }
   .tip { border-left: 4px solid var(--accent2); background: #f0f6ff; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 14px 0; }
+  .scene { border: 1px solid var(--line); border-radius: 12px; padding: 4px 18px 14px; margin: 20px 0; }
+  .scene h3 { margin-top: 14px; }
+  .scene .tag { display: inline-block; background: var(--accent); color: #fff; border-radius: 999px; padding: 0 .7em; margin-right: .5em; font-size: .85rem; }
+  table.state { width: auto; min-width: 70%; }
+  table.state td.on { background: #e8f5e9; text-align: center; }
+  table.state td.off { color: var(--muted); text-align: center; }
+  table.state td.gone { background: #fff3e0; text-align: center; }
+  table.state td.cnt { text-align: center; font-weight: 700; }
+  table.state caption { text-align: left; color: var(--muted); font-size: .9rem; padding-bottom: 4px; caption-side: top; }
+  table.judge td.mk { text-align: center; font-size: 1.25rem; font-weight: 700; white-space: nowrap; }
+  table.judge td.ok { color: var(--ok); background: #e8f5e9; }
+  table.judge td.ng { color: var(--accent); background: #fdecea; }
+  table.judge td.warn { color: var(--warn); background: #fff3e0; }
+  table.judge th { font-size: .85rem; }
+  table.judge tr.self td { border-top: 2px solid var(--accent2); border-bottom: 2px solid var(--accent2); }
+  table.judge tr.self td:first-child { font-weight: 700; }
   footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; padding: 20px 24px; text-align: center; }
 </style>
 </head>
@@ -58,18 +75,33 @@
 <header>
   <div class="inner">
     <h1>bundle-share</h1>
-    <p>作業ディレクトリをいくつ作っても、gem は1つだけ。<br>ハードリンクで、Bundler の gem をリポジトリ単位で共有する、小さな bash スクリプト。</p>
+    <p>同じリポジトリの作業ディレクトリが何個あっても、gem の実体は1つだけ。<br>Bundler の gem を、ハードリンクで共有する小さな bash スクリプトです。</p>
   </div>
 </header>
 
 <main>
 
-<h2>何を解決するのか</h2>
+<nav class="toc">
+  <a href="#problem">困りごと</a>
+  <a href="#effect">導入すると</a>
+  <a href="#walkthrough">動きを追う</a>
+  <a href="#safe">もしものとき</a>
+  <a href="#setup">導入の手順</a>
+  <a href="#usage">使い方</a>
+  <a href="#prune">掃除</a>
+  <a href="#caution">注意とセキュリティ</a>
+  <a href="#appendix">付録</a>
+</nav>
+
+<div class="note">
+  このツールは、作者が自分の環境を整えるために作ったものです。仕様は、予告なく変わることがあります。そのまま使い続けるより、必要に応じて fork して、自分の環境に合わせて使ってください。
+</div>
+
+<h2 id="problem">困りごと</h2>
 <p>
   同じリポジトリで、ブランチごとに作業ディレクトリを分けることがあります。
-  <code>git worktree add</code> で worktree を作る場合も、同じリポジトリを別々のディレクトリに <code>git clone</code> する場合もあります。
-  どちらでも、作業ディレクトリごとに <code>bundle install</code> が必要になります。
-  大きな Rails アプリでは、<code>vendor/bundle</code> は 1 つあたり 1GB 前後、インストールには数分かかります。
+  <code>git worktree add</code> で worktree を作る場合も、同じリポジトリを別々のディレクトリに <code>git clone</code> する場合も、作業ディレクトリごとに <code>bundle install</code> が要ります。
+  大きな Rails アプリでは、<code>vendor/bundle</code> は 1 つあたり 1GB 前後になり、インストールに数分かかります。
   中身のほとんどは、どの作業ディレクトリでも同じ gem です。
 </p>
 
@@ -77,34 +109,44 @@
   <div class="box bad">
     <h4>bundle-share なし</h4>
     <ul>
-      <li>作業ディレクトリごとに、同じ gem を取得・展開・コンパイルし直す</li>
+      <li>作業ディレクトリごとに、同じ gem を取得、展開、コンパイルし直す</li>
       <li>ディスクは作業ディレクトリの数だけ増える</li>
-      <li>新しい作業ディレクトリの <code>bundle install</code> に数分</li>
+      <li>新しい作業ディレクトリの <code>bundle install</code> に数分かかる</li>
     </ul>
   </div>
   <div class="box good">
     <h4>bundle-share あり</h4>
     <ul>
-      <li>gem の実体は、リポジトリ単位のキャッシュに1つだけ</li>
-      <li>各作業ディレクトリには、ハードリンクで複製（ディスクはほぼ増えない）</li>
+      <li>gem の実体は、リポジトリ単位のキャッシュに1つだけ置く</li>
+      <li>各作業ディレクトリには、ハードリンクで複製する（ディスクはほぼ増えない）</li>
       <li>キャッシュにある gem は、取得もコンパイルもしない</li>
     </ul>
   </div>
 </div>
 
+<h2 id="effect">導入すると</h2>
 <div class="grid">
-  <div class="card"><div class="num">約 3 分 → 約 1 秒</div><p>キャッシュに全 gem がある状態の <code>bundle install</code>。作者の環境（Linux、gem 約 340 個の Rails アプリ）での実測で、環境により変わる</p></div>
-  <div class="card"><div class="num">実体は 1 つ</div><p>キャッシュと同じファイルシステムなら、作業ディレクトリが増えても、gem のファイルは共有される</p></div>
-  <div class="card"><div class="num">いつもの Bundler</div><p><code>vendor/bundle</code> の標準の構造のまま。<code>bundle exec</code> もそのまま</p></div>
+  <div class="card"><div class="num">約 3 分 → 約 1 秒</div><p>キャッシュに全 gem がある状態の <code>bundle install</code>。作者の環境（Linux、gem 約 340 個の Rails アプリ）での実測で、環境により変わります</p></div>
+  <div class="card"><div class="num">実体は 1 つ</div><p>キャッシュと同じファイルシステムなら、作業ディレクトリが増えても、gem のファイルは共有されます</p></div>
+  <div class="card"><div class="num">いつもの Bundler</div><p><code>vendor/bundle</code> の標準の構造のままなので、<code>bundle exec</code> もそのまま動きます</p></div>
 </div>
+<p>
+  ふだんのコマンドは変わりません。
+  <code>bundle</code> という名前のラッパーを PATH の先頭に置けば、<code>bundle install</code> と打つだけで、bundle-share が裏で動きます（ラッパーは任意です）。
+  各作業ディレクトリの <code>vendor/bundle</code> は実ファイルで、その作業ディレクトリの <code>Gemfile.lock</code> にある gem だけが見えます。別ブランチの古い gem が混ざって見えることはありません。
+</p>
 
-<h2>しくみ</h2>
+<h2 id="walkthrough">動きを追う</h2>
+<p>
+  <code>myapp</code> というリポジトリを例に、作業ディレクトリを増やし、gem を更新し、作業ディレクトリを消すまでを順に見ます。
+  表の「あり」は、その場所にそのgemのファイルがあることを示します。「リンク数」は、同じファイルに付いた名前の数です。
+  gem の名前とバージョンは説明用の例です。
+</p>
+
+<h3>全体像</h3>
 <p>
   キャッシュ（<code>~/.cache/bundle-cache/&lt;リポジトリ名&gt;-&lt;チェックサム&gt;</code>）に、そのリポジトリで使ったことのある gem の実体を置きます。
-  チェックサムは <code>origin</code> の URL から作るので、同じリポジトリなら、worktree でも、別々のディレクトリへの clone でも、同じキャッシュを使います
-  （HTTPS と SSH の URL の違いはそろえます。<code>origin</code> がなければ、リポジトリの場所から作ります）。
-  同じ名前の別のリポジトリとは、URL が違うので混ざりません。
-  各作業ディレクトリの <code>vendor/bundle</code> は、キャッシュから <strong>ハードリンク</strong>で複製した、実ファイルです。
+  各作業ディレクトリの <code>vendor/bundle</code> は、そこからハードリンクで複製した実ファイルです。
 </p>
 
 <div class="diagram">
@@ -114,7 +156,6 @@
       <path d="M0,0 L10,5 L0,10 z" fill="#1565c0"/>
     </marker>
   </defs>
-  <!-- cache -->
   <rect x="300" y="20" width="300" height="150" rx="12" fill="#fce4ec" stroke="#c2185b" stroke-width="2"/>
   <text x="450" y="48" text-anchor="middle" font-size="16" font-weight="700" fill="#880e4f">キャッシュ（実体はここに1つ）</text>
   <text x="450" y="70" text-anchor="middle" font-size="13" fill="#5f6b7a">~/.cache/bundle-cache/myapp-1234567890</text>
@@ -124,8 +165,6 @@
     <text x="330" y="138">nokogiri-1.19.4  <tspan fill="#ef6c00">(どこからも未使用)</tspan></text>
     <text x="330" y="158">pg-1.5.9 …</text>
   </g>
-
-  <!-- worktrees -->
   <g>
     <rect x="20" y="230" width="260" height="130" rx="12" fill="#f5f7fa" stroke="#d9e0e8" stroke-width="2"/>
     <text x="150" y="256" text-anchor="middle" font-size="15" font-weight="700">~/src/myapp（main）</text>
@@ -144,8 +183,6 @@
     <text x="750" y="276" text-anchor="middle" font-size="12" fill="#5f6b7a">別の clone · vendor/bundle</text>
     <g font-family="Menlo, Consolas, monospace" font-size="13"><text x="645" y="304">rails-7.2.3</text><text x="645" y="324">nokogiri-1.19.5</text><text x="645" y="344">pg-1.5.9</text></g>
   </g>
-
-  <!-- links -->
   <line x1="390" y1="172" x2="170" y2="228" stroke="#1565c0" stroke-width="2" marker-end="url(#ah)"/>
   <line x1="450" y1="172" x2="450" y2="228" stroke="#1565c0" stroke-width="2" marker-end="url(#ah)"/>
   <line x1="510" y1="172" x2="730" y2="228" stroke="#1565c0" stroke-width="2" marker-end="url(#ah)"/>
@@ -155,76 +192,133 @@
 </div>
 
 <p>
-  ハードリンクは「同じファイルに付いた、別の名前」です。複製してもディスクは増えず、どちらから見ても普通のファイルです。
-  そのため、Bundler からは、ふつうに <code>bundle install</code> した <code>vendor/bundle</code> と見分けがつきません。
+  ハードリンクは、同じファイルに付いた別の名前です。複製してもディスクは増えず、どちらの名前から見ても普通のファイルです。
+  そのため Bundler からは、ふつうに <code>bundle install</code> した <code>vendor/bundle</code> と見分けがつきません。
+  キャッシュの名前に使うチェックサムは <code>origin</code> の URL から作ります。同じリポジトリなら、worktree でも別々の clone でも、同じキャッシュを使います（HTTPS と SSH の URL の違いはそろえます。<code>origin</code> がなければ、リポジトリの場所から作ります）。
+  同じ名前の別のリポジトリとは、URL が違うので混ざりません。
 </p>
 
-<div class="tip">
-  <strong>その作業ディレクトリの gem だけが見える。</strong>
-  <code>seed</code> の直後は、キャッシュの全 gem が入りますが、続く <code>bundle install</code> の clean（<code>BUNDLE_CLEAN=true</code>）が、
-  その作業ディレクトリの <code>Gemfile.lock</code> にない gem を外します。外れるのは作業ディレクトリ側のリンクだけで、キャッシュの実体と、ほかの作業ディレクトリには影響しません。
-  別ブランチの古い gem が混ざって見えることはありません。
+<div class="scene">
+  <h3><span class="tag">場面 1</span>最初の作業ディレクトリで install する</h3>
+  <pre><code>cd ~/src/myapp
+bundle install</code></pre>
+  <ol>
+    <li>キャッシュはまだ空なので、複製するものがありません（seed は何もしません）。</li>
+    <li>通常の <code>bundle install</code> と同じように、gem を取得してコンパイルします。ここだけは、これまでと同じ時間がかかります。</li>
+    <li><code>bundle</code> が成功したら、新しく入った gem をキャッシュへハードリンクで登録します（sync）。</li>
+  </ol>
+  <table class="state">
+    <caption>install のあと</caption>
+    <tr><th>gem</th><th>キャッシュ</th><th>myapp</th><th>myapp-feature-a</th><th>リンク数</th></tr>
+    <tr><td><code>rails-7.2.3</code></td><td class="on">あり</td><td class="on">あり</td><td class="off">－</td><td class="cnt">2</td></tr>
+    <tr><td><code>nokogiri-1.19.5</code></td><td class="on">あり</td><td class="on">あり</td><td class="off">－</td><td class="cnt">2</td></tr>
+  </table>
 </div>
 
-<div class="note">
-  <strong>通常の Bundler との違い（見た目）。</strong>
-  seed が走った直後の <code>bundle install</code>（新しい作業ディレクトリや、<code>vendor/bundle</code> を消して入れ直したとき）では、
-  そのブランチで使わない gem が <code>Removing rails (7.1.5)</code> のように、まとめて表示されます。
-  キャッシュの全部をいったん複製し、clean で不要なものを外しているためです。外れるのはその作業ディレクトリのリンクだけで、キャッシュの実体と、ほかの作業ディレクトリの gem は消えません。
-  <code>vendor/bundle</code> がすでにあるときは seed を省略するので、2回目以降の表示は、通常の Bundler と同じです。
+<div class="scene">
+  <h3><span class="tag">場面 2</span>worktree を作って install する</h3>
+  <pre><code>git worktree add ../myapp-feature-a feature-a
+cd ../myapp-feature-a
+bundle install</code></pre>
+  <p class="muted">別ディレクトリへの <code>git clone</code> でも、<code>origin</code> が同じなら、同じ流れになります。</p>
+  <ol>
+    <li>seed が、キャッシュの gem を <code>vendor/bundle</code> へ、ハードリンクで複製します。取得もコンパイルもありません。</li>
+    <li><code>bundle install</code> が <code>Gemfile.lock</code> と見比べ、足りない gem だけを取得します。このブランチで使わない gem は、clean で外れます。外れるのはこの作業ディレクトリ側のリンクだけで、キャッシュの実体と、ほかの作業ディレクトリは影響を受けません。</li>
+    <li>新しく入った gem（ここでは <code>sidekiq-7.3.9</code>）を、キャッシュへ登録します。</li>
+  </ol>
+  <table class="state">
+    <caption>install のあと（feature-a ブランチは sidekiq を追加している例）</caption>
+    <tr><th>gem</th><th>キャッシュ</th><th>myapp</th><th>myapp-feature-a</th><th>リンク数</th></tr>
+    <tr><td><code>rails-7.2.3</code></td><td class="on">あり</td><td class="on">あり</td><td class="on">あり</td><td class="cnt">3</td></tr>
+    <tr><td><code>nokogiri-1.19.5</code></td><td class="on">あり</td><td class="on">あり</td><td class="on">あり</td><td class="cnt">3</td></tr>
+    <tr><td><code>sidekiq-7.3.9</code></td><td class="on">あり</td><td class="off">－</td><td class="on">あり</td><td class="cnt">2</td></tr>
+  </table>
+  <div class="note">
+    seed の直後の <code>bundle install</code> では、そのブランチで使わない gem が <code>Removing rails (7.1.5)</code> のように、まとめて表示されることがあります。
+    キャッシュの全部をいったん複製してから、clean で不要なものを外しているためです。
+    <code>vendor/bundle</code> がすでにあるときは seed を省略するので、2 回目以降の表示は、通常の Bundler と同じです。
+  </div>
 </div>
 
-<h2>処理の流れ</h2>
-<h3><code>bundle-share install</code>（または、ラッパー経由の <code>bundle install</code>）</h3>
+<div class="scene">
+  <h3><span class="tag">場面 3</span>gem を更新する</h3>
+  <pre><code>cd ~/src/myapp
+bundle update nokogiri --conservative</code></pre>
+  <ol>
+    <li><code>vendor/bundle</code> がすでにあるので、seed は省略します。</li>
+    <li>通常どおり更新され、新しいバージョン（ここでは <code>nokogiri-1.19.6</code>）だけを取得します。古いバージョンは、この作業ディレクトリから外れます。</li>
+    <li>新しいバージョンをキャッシュへ登録します。</li>
+  </ol>
+  <table class="state">
+    <caption>update のあと</caption>
+    <tr><th>gem</th><th>キャッシュ</th><th>myapp</th><th>myapp-feature-a</th><th>リンク数</th></tr>
+    <tr><td><code>rails-7.2.3</code></td><td class="on">あり</td><td class="on">あり</td><td class="on">あり</td><td class="cnt">3</td></tr>
+    <tr><td><code>nokogiri-1.19.5</code></td><td class="on">あり</td><td class="gone">外れた</td><td class="on">あり</td><td class="cnt">2</td></tr>
+    <tr><td><code>nokogiri-1.19.6</code></td><td class="on">あり</td><td class="on">あり</td><td class="off">－</td><td class="cnt">2</td></tr>
+    <tr><td><code>sidekiq-7.3.9</code></td><td class="on">あり</td><td class="off">－</td><td class="on">あり</td><td class="cnt">2</td></tr>
+  </table>
+  <p class="muted">feature-a は <code>nokogiri-1.19.5</code> を使い続けられます。myapp で更新しても、feature-a の <code>bundle check</code> に影響はありません。</p>
+</div>
+
+<div class="scene">
+  <h3><span class="tag">場面 4</span>作業ディレクトリを消す</h3>
+  <pre><code>git worktree remove ../myapp-feature-a</code></pre>
+  <p>
+    feature-a の名前が消えるので、feature-a だけが使っていたファイルは、リンク数が 1（キャッシュだけ）に戻ります。
+    その状態が猶予期間（既定 14 日）を過ぎると、prune が、キャッシュからそのファイルを消します。
+  </p>
+  <table class="state">
+    <caption>worktree を消したあと</caption>
+    <tr><th>gem</th><th>キャッシュ</th><th>myapp</th><th>リンク数</th><th>この先</th></tr>
+    <tr><td><code>rails-7.2.3</code></td><td class="on">あり</td><td class="on">あり</td><td class="cnt">2</td><td>使われているので残る</td></tr>
+    <tr><td><code>nokogiri-1.19.5</code></td><td class="on">あり</td><td class="off">－</td><td class="cnt">1</td><td>14 日後に prune が消す</td></tr>
+    <tr><td><code>nokogiri-1.19.6</code></td><td class="on">あり</td><td class="on">あり</td><td class="cnt">2</td><td>使われているので残る</td></tr>
+    <tr><td><code>sidekiq-7.3.9</code></td><td class="on">あり</td><td class="off">－</td><td class="cnt">1</td><td>14 日後に prune が消す</td></tr>
+  </table>
+</div>
+
+<h3>1 回の install の中身</h3>
+<p>場面 1 から 3 で動いていた処理を並べると、次の 4 段階です。<code>bundle update</code> も同じ流れです。</p>
 <div class="flow">
   <div class="step"><b>1. seed</b><span>キャッシュから <code>vendor/bundle</code> へ、ハードリンクで複製（既にあれば省略）</span></div>
   <div class="arrow">→</div>
-  <div class="step"><b>2. bundle install</b><span>足りない gem だけ取得・コンパイル。不要な gem は clean で外れる</span></div>
+  <div class="step"><b>2. bundle install</b><span>足りない gem だけ取得、コンパイル。不要な gem は clean で外れる</span></div>
   <div class="arrow">→</div>
-  <div class="step"><b>3. sync</b><span><code>bundle</code> が成功したら、新しく入った gem を、キャッシュへハードリンクで反映</span></div>
+  <div class="step"><b>3. sync</b><span><code>bundle</code> が成功したら、新しく入った gem をキャッシュへ反映</span></div>
   <div class="arrow">→</div>
-  <div class="step"><b>4. prune</b><span>3時間に1回、バックグラウンドで、使われなくなった gem を掃除</span></div>
+  <div class="step"><b>4. prune</b><span>3 時間に 1 回、バックグラウンドで、使われなくなった gem を掃除</span></div>
 </div>
-<p class="muted">
-  <code>bundle update</code> も同じ流れです。共有の処理（seed / sync）が失敗しても、<code>bundle</code> 自体は必ず実行するので、結果は bundle-share を使わない場合と変わりません。
+
+<h2 id="safe">もしものとき</h2>
+<h3>共有できない環境で使ったら</h3>
+<p>
+  共有の条件（<a href="#condition">前提</a>）を満たさないときは、seed と sync を省略し、通常の <code>bundle</code> と同じ動作になります。省略した理由は stderr に出ます。
+  Docker のコンテナの中は、多くの場合 <code>BUNDLE_PATH</code> が別の置き場になるので、この扱いになります。ホストの <code>vendor/bundle</code> やキャッシュには書き込みません。
+</p>
+<h3>途中で失敗したら</h3>
+<p>
+  共有の処理（seed と sync）が失敗しても、<code>bundle</code> 自体は必ず実行し、<code>bundle</code> の終了コードを返します。
   <code>bundle</code> が失敗したときは、途中の状態をキャッシュへ入れません。
 </p>
-
-<h3>新しい作業ディレクトリを作ったとき</h3>
+<h3>やめたくなったら</h3>
 <p>
-  <code>git worktree add</code> や <code>git clone</code> のあと、いつもどおり <code>bundle install</code> するだけです。
-  最初の seed でキャッシュの gem が複製されるので、差分だけが入ります。
-  <code>bundle install</code> より前に複製しておきたいときは、作った直後に <code>bundle-share seed</code> を実行します。
+  <code>~/.local/bin</code> に置いた 2 つのリンクを消すだけです。<code>vendor/bundle</code> はふつうのファイルのまま使えます。
+  手順は「導入の手順」の最後にあります。
 </p>
 
-<h2>掃除（prune）</h2>
-<p>キャッシュには、どこかで一度使った gem が溜まっていきます。prune は、次の両方を満たす gem を消します。</p>
-<table>
-  <tr><th>条件</th><th>判定方法</th></tr>
-  <tr><td>どの作業ディレクトリからも使われていない</td><td>キャッシュのファイルの、ハードリンク数が 1（キャッシュ自身だけ）</td></tr>
-  <tr><td>使われなくなってから、猶予期間（既定 14 日）が過ぎた</td><td>リンク数が減った時刻（ファイルの <code>ctime</code>）</td></tr>
-</table>
-<p>
-  作業ディレクトリを消したり、gem を上げて古い版が clean で外れたりすると、リンク数が自然に 1 に戻ります。
-  そのため、すべての作業ディレクトリの <code>Gemfile.lock</code> を読む必要がなく、判定は軽く済みます。
-  作業ディレクトリをすべて消して、どこからも使われなくなったキャッシュも、同じ判定で、まるごと消します。
-</p>
-<p class="muted">
-  自動の prune は、<code>install</code> / <code>update</code> のあとに、3時間に1回まで、バックグラウンドで走ります。結果は <code>bundle-cache/.state/&lt;キャッシュの名前&gt;.prune.log</code> に1行残ります。
-  <code>bundle-share prune -n</code> で、消す対象だけを確認できます。
-</p>
+<h2 id="setup">導入の手順</h2>
+<p>導入は次の 6 つです。どれも元に戻せます。</p>
 
-<h2>導入の手順</h2>
-<p>導入に必要なのは、次の 6 つです。どれも元に戻せます（最後の「やめるとき」を参照）。</p>
-
-<h3>1. 前提を確かめる</h3>
+<h3 id="condition">1. 前提を確かめる</h3>
+<p>共有するのは、次をすべて満たすときだけです。</p>
 <ul>
-  <li>Linux（GNU の <code>cp</code> / <code>stat</code> / <code>find</code>）、bash、git、ruby（Bundler 同梱）があること。</li>
-  <li>キャッシュの置き場（既定は <code>~/.cache</code>）と、プロジェクトが、<strong>同じファイルシステム</strong>にあること。ハードリンクは、ファイルシステムをまたげません。
-    違う場合は、共有されず、通常の <code>bundle</code> と同じ動作になるだけです（壊れはしません）。</li>
+  <li>Linux（GNU の <code>cp</code> / <code>stat</code> / <code>find</code>）、bash、git、ruby（Bundler 同梱）がある。macOS は <code>cp -Rc</code> で代替しますが、未検証です。prune は Linux だけで動きます。</li>
+  <li>プロジェクトのルート（<code>Gemfile</code> のあるディレクトリ）で実行する。</li>
+  <li>Bundler が実際に使う <code>path</code> が <code>vendor/bundle</code> で、seed を使うときは <code>BUNDLE_CLEAN</code> が <code>true</code> である。<code>.vendor/bundle</code> のような別の名前や、プロジェクトの外の共通の置き場では共有されません。環境変数の <code>BUNDLE_PATH</code> は設定ファイルより優先されるので、<code>bundle config get path</code> で確かめてください。別の名前に対応するには、スクリプトの書き換えが要ります。</li>
+  <li>キャッシュの置き場（既定は <code>~/.cache</code>）とプロジェクトが、<strong>同じファイルシステム</strong>にある。ハードリンクはファイルシステムをまたげません。</li>
 </ul>
-<pre><code><span class="cmt"># 2 つの数字が同じなら、同じファイルシステム</span>
-stat -c %d ~/.cache ~/src/myapp</code></pre>
+<p>満たさない場合は、共有されず、通常の <code>bundle</code> と同じ動作になるだけです。次のコマンドで、2 つの数字が同じなら、同じファイルシステムです。</p>
+<pre><code>stat -c %d ~/.cache ~/src/myapp</code></pre>
 
 <h3>2. スクリプトを置く</h3>
 <pre><code>git clone https://github.com/rytkmt/bundle-share.git ~/git/bundle-share
@@ -237,8 +331,7 @@ ln -s ~/git/bundle-share/bundle ~/.local/bin/bundle
 which -a bundle</code></pre>
 <p class="muted">ラッパーを入れない場合は、<code>bundle install</code> の代わりに <code>bundle-share install</code> と打ちます。</p>
 
-<h3>3. Bundler の設定を確かめる</h3>
-<p>共有するのは、<code>path</code> が <code>vendor/bundle</code> で、<code>clean</code> が <code>true</code> のプロジェクトだけです。<strong>ユーザー全体（<code>--global</code>）で設定する</strong>のをすすめます。</p>
+<h3>3. Bundler の設定をそろえる</h3>
 <pre><code>bundle config set --global path vendor/bundle
 bundle config set --global clean true
 
@@ -246,22 +339,22 @@ bundle config set --global clean true
 bundle config get path
 bundle config get clean</code></pre>
 <p class="muted">
-  プロジェクトごとの設定（<code>--local</code>。<code>.bundle/config</code>）は、ふつう git で管理しないので、新しく作った worktree や clone には入りません。
-  そこでは設定がないため、共有されません（通常の <code>bundle</code> と同じ動作になります）。
-  <code>--global</code> なら、どの作業ディレクトリにも効きます。<code>path</code> は相対パスなので、<code>--global</code> でも、プロジェクトごとの <code>vendor/bundle</code> になります。
+  ユーザー全体の設定（<code>--global</code>）をすすめます。
+  プロジェクトごとの設定（<code>--local</code>。<code>.bundle/config</code>）は、ふつう git で管理しないので、新しく作った worktree や clone には入らず、そこでは共有されません。
+  <code>path</code> は相対パスなので、<code>--global</code> でも、プロジェクトごとの <code>vendor/bundle</code> になります。
 </p>
 
-<h3>4. 既存の作業ディレクトリを、共有の形に入れ直す</h3>
+<h3>4. 既存の作業ディレクトリを入れ直す</h3>
 <p>
-  すでに <code>vendor/bundle</code> がある作業ディレクトリは、そのままでも動きますが、中のファイルは共有されていません（それぞれが別のファイル）。
-  共有の形にするには、<code>vendor/bundle</code> を消して、入れ直します。
+  すでに <code>vendor/bundle</code> がある作業ディレクトリも、そのまま動きます。ただし中のファイルは共有されていません。
+  共有の形にするには、<code>vendor/bundle</code> を消して入れ直します。
 </p>
-<pre><code><span class="cmt"># まず 1 つ目（キャッシュが空なので、ふつうの bundle install と同じ時間がかかる）</span>
+<pre><code><span class="cmt"># 1 つ目（キャッシュが空なので、ふつうの bundle install と同じ時間がかかる）</span>
 cd ~/src/myapp
 rm -rf vendor/bundle
 bundle install          <span class="cmt"># ラッパーなしなら bundle-share install</span>
 
-<span class="cmt"># 2 つ目以降（worktree でも、別の clone でも。キャッシュから複製されるので、差分だけが入る）</span>
+<span class="cmt"># 2 つ目以降（worktree でも別の clone でも。キャッシュから複製されるので、差分だけが入る）</span>
 cd ~/src/myapp-feature-a
 rm -rf vendor/bundle
 bundle install</code></pre>
@@ -271,10 +364,7 @@ bundle install</code></pre>
 </p>
 
 <h3>5. 新しい作業ディレクトリでは、いつもどおり</h3>
-<p>
-  <code>git worktree add</code> や <code>git clone</code> のあと、<code>bundle install</code>（ラッパーなしなら <code>bundle-share install</code>）を実行するだけです。
-  最初にキャッシュから複製（seed）するので、差分だけが入ります。
-</p>
+<p><code>git worktree add</code> や <code>git clone</code> のあとに <code>bundle install</code> を実行するだけです（場面 2 の流れです）。</p>
 <pre><code><span class="cmt"># worktree の場合</span>
 git worktree add ../myapp-feature-b feature-b
 cd ../myapp-feature-b
@@ -291,8 +381,8 @@ bundle install</code></pre>
 </p>
 
 <h3>6. 共有されているかを確かめる</h3>
-<pre><code>bundle-share cache-dir      <span class="cmt"># このリポジトリが使うキャッシュの場所（同じリポジトリの作業ディレクトリで、同じになる）</span>
-bundle check                <span class="cmt"># 依存が揃っているか</span>
+<pre><code>bundle-share cache-dir      <span class="cmt"># このリポジトリが使うキャッシュの場所（同じリポジトリの作業ディレクトリでは、同じ場所になる）</span>
+bundle check                <span class="cmt"># 依存がそろっているか</span>
 
 <span class="cmt"># gem のファイルのリンク数（2 以上なら、キャッシュと共有されている）</span>
 stat -c %h vendor/bundle/ruby/*/gems/rake-*/lib/rake.rb
@@ -300,30 +390,24 @@ stat -c %h vendor/bundle/ruby/*/gems/rake-*/lib/rake.rb
 <span class="cmt"># 掃除の対象を確認する（何も消さない）</span>
 bundle-share prune -n</code></pre>
 
-<h3>Docker やサンドボックスの中で使う場合</h3>
-<p>
-  コンテナの中では、多くの場合、コンテナ用の別の置き場（<code>BUNDLE_PATH</code>）に gem を入れるので、<code>path</code> の条件で、bundle-share は共有をせず、通常の <code>bundle</code> と同じ動作になります（ホストの <code>vendor/bundle</code> やキャッシュには書き込みません）。
-  コンテナが <code>vendor/bundle</code> をそのまま使い、そこへの書き込みを許す構成では、ハードリンクの性質により、書き換えが同じリポジトリのほかの作業ディレクトリにも届く点に注意してください（「セキュリティ」を参照）。
-</p>
-
 <h3>やめるとき</h3>
 <pre><code>rm ~/.local/bin/bundle-share ~/.local/bin/bundle    <span class="cmt"># リンクを消す</span>
 rm -rf ~/.cache/bundle-cache                         <span class="cmt"># 任意: キャッシュを消す</span></code></pre>
 <p class="muted">
-  <code>vendor/bundle</code> の中身は、ふつうのファイルのまま残るので、そのまま使えます。キャッシュを消しても、作業ディレクトリ側のファイルは消えません（ハードリンクの片方が消えるだけ）。
+  <code>vendor/bundle</code> の中身は、ふつうのファイルのまま残るので、そのまま使えます。キャッシュを消しても、作業ディレクトリ側のファイルは消えません（ハードリンクの片方が消えるだけです）。
   worktree を作るツールのフックに <code>bundle-share seed</code> を足していたら、それも消しておきます。
 </p>
 
-<h2>使い方</h2>
-<pre><code><span class="cmt"># ふだんの使い方（ラッパーを入れていれば、いつもどおりでよい。導入は、上の「導入の手順」）</span>
+<h2 id="usage">使い方</h2>
+<pre><code><span class="cmt"># ふだんの使い方（ラッパーを入れていれば、いつもどおりでよい）</span>
 bundle install
 bundle update rails --conservative
 
 <span class="cmt"># 直接呼ぶ場合</span>
 bundle-share install
 bundle-share seed          <span class="cmt"># キャッシュから vendor/bundle を作る</span>
-bundle-share sync          <span class="cmt"># vendor/bundle の新しい gem を、キャッシュへ</span>
-bundle-share prune -n      <span class="cmt"># 掃除の対象を確認（-n なしで実行）</span></code></pre>
+bundle-share sync          <span class="cmt"># vendor/bundle の新しい gem を、キャッシュへ反映する</span>
+bundle-share prune -n      <span class="cmt"># 掃除の対象を表示する（消すときは -n を外す）</span></code></pre>
 
 <h3>ラッパー（<code>bundle</code>）の振り分け</h3>
 <table>
@@ -334,66 +418,105 @@ bundle-share prune -n      <span class="cmt"># 掃除の対象を確認（-n な
   <tr><td><code>BUNDLE_SHARE_DISABLE=1 bundle install</code></td><td>一時的に、ラッパーを使わない</td></tr>
 </table>
 
-<h2>前提と注意</h2>
-<ul>
-  <li>共有するのは、次をすべて満たすときだけです。満たさなければ、通常の <code>bundle</code> と同じ動作になり、理由を表示します。
-    <ul>
-      <li>プロジェクトのルート（<code>Gemfile</code> のあるディレクトリ）で実行する</li>
-      <li>Bundler が実際に使う <code>path</code> が <code>vendor/bundle</code>（seed は、さらに <code>BUNDLE_CLEAN</code> が <code>true</code>）</li>
-      <li>キャッシュと作業ディレクトリが、同じファイルシステムにある（違えば、共有しない）</li>
-    </ul>
-  </li>
-  <li>動作環境は Linux（GNU の <code>cp</code> / <code>stat</code> / <code>find</code>）、git、ruby（Bundler の設定を読むため）。macOS は、クローン（<code>cp -Rc</code>）で代替しますが、未検証です。prune は Linux のみです。</li>
-</ul>
+<h2 id="prune">掃除（prune）</h2>
+<p>キャッシュには、どこかで一度使った gem が溜まっていきます。prune は、次の両方を満たす gem を消します（場面 4 の動きです）。</p>
+<table>
+  <tr><th>条件</th><th>判定方法</th></tr>
+  <tr><td>どの作業ディレクトリからも使われていない</td><td>キャッシュのファイルの、ハードリンク数が 1（キャッシュ自身だけ）</td></tr>
+  <tr><td>使われなくなってから、猶予期間（既定 14 日）が過ぎた</td><td>リンク数が減った時刻（ファイルの <code>ctime</code>）</td></tr>
+</table>
+<p>
+  作業ディレクトリを消したり、gem を上げて古いバージョンが clean で外れたりすると、リンク数が自然に 1 に戻ります。
+  そのため、すべての作業ディレクトリの <code>Gemfile.lock</code> を読む必要がなく、判定は軽く済みます。
+  作業ディレクトリをすべて消して、どこからも使われなくなったキャッシュも、同じ判定で、まるごと消します。
+</p>
+<p class="muted">
+  自動の prune は、<code>install</code> / <code>update</code> のあとに、3 時間に 1 回まで、バックグラウンドで走ります。結果は <code>bundle-cache/.state/&lt;キャッシュの名前&gt;.prune.log</code> に 1 行残ります。
+  <code>bundle-share prune -n</code> で、消す対象だけを確認できます。
+</p>
+
+<h2 id="caution">注意とセキュリティ</h2>
 <div class="note">
-  <strong>ハードリンクの注意。</strong>
-  作業ディレクトリの中の gem のファイルを直接書き換えると（デバッグ用に <code>puts</code> を足す、など）、同じリポジトリの、ほかの作業ディレクトリとキャッシュにも反映されます。
+  ハードリンクの性質上、作業ディレクトリの中の gem のファイルを直接書き換えると（デバッグ用に <code>puts</code> を足す、など）、同じリポジトリの、ほかの作業ディレクトリとキャッシュにも反映されます。
   gem のコードを試しに直したいときは、<code>bundle config set local.&lt;gem&gt;</code> ではなく、Gemfile の <code>path:</code> で、別の作業ディレクトリを指してください。
 </div>
-
-<h2>セキュリティ</h2>
 <ul>
+  <li>信頼できないコードに <code>vendor/bundle</code> への書き込みを許す環境（サンドボックスなど）では、上の性質により、影響が同じリポジトリの作業ディレクトリ全体に広がります。この点を踏まえて使ってください。コンテナが <code>vendor/bundle</code> をそのまま使い、書き込みを許す構成も同じです。</li>
   <li>キャッシュの置き場（<code>bundle-cache</code>）は、自分の所有で symlink でないことを確かめてから、権限を <code>700</code> にします。条件を満たさなければ、共有しません。ほかのユーザーが、キャッシュに gem を差し込めないようにするためです。</li>
-  <li>キャッシュの名前に使うリポジトリ名は、英数字と <code>. _ -</code> 以外を <code>_</code> に置き換えます。<code>..</code> などで、キャッシュの外を指すことはありません。</li>
+  <li>キャッシュの名前に使うリポジトリ名は、英数字と <code>. _ -</code> 以外を <code>_</code> に置き換えます。<code>..</code> などで、キャッシュの外を指すことはありません。<code>origin</code> の URL はチェックサムにだけ使い、キャッシュの名前や出力には含めません。</li>
   <li>prune が消すのは、実体（symlink をたどった先）がキャッシュの中にある、symlink でないディレクトリだけです。日数が整数でなければ、prune はエラーで止まります。</li>
   <li>外部への通信はしません（gem の取得は <code>bundle</code> 自身が行います）。外から来た値を、<code>eval</code> などで実行しません。</li>
-  <li>信頼できないコードに <code>vendor/bundle</code> への書き込みを許す環境（サンドボックスなど）では、上のハードリンクの性質により、影響が同じリポジトリの作業ディレクトリ全体に広がる点を踏まえて使ってください。</li>
 </ul>
 
-<h2>ほかの方法との比較</h2>
-<table>
-  <tr><th>方法</th><th>ディスクの共有</th><th><code>vendor/bundle</code> に入るもの</th><th>置き場</th><th>手間・注意</th></tr>
-  <tr><td>そのまま（作業ディレクトリごとに install）</td><td><strong>なし</strong></td><td>その作業ディレクトリの gem だけ</td><td>プロジェクトの中（実ファイル）</td><td>手間はないが、<strong>作業ディレクトリごとに取得・コンパイルし直すので遅く、ディスクも作業ディレクトリの数だけ増える</strong></td></tr>
-  <tr><td><code>BUNDLE_PATH</code> を共通の場所に</td><td>あり</td><td><strong>（プロジェクトの外）全ブランチの gem が混ざる</strong></td><td><strong>プロジェクトの外</strong></td><td>Bundler は <code>Gemfile.lock</code> の gem だけを使うので、動作は問題ない。ただし <strong>clean が、ほかのブランチの gem を消すので、<code>BUNDLE_CLEAN</code> を切る必要があり、gem は溜まり続ける</strong></td></tr>
-  <tr><td><code>vendor/bundle</code> を共通の場所へ symlink</td><td>あり</td><td><strong>全ブランチの gem が混ざる</strong></td><td>symlink</td><td>上と同じく、<strong>clean を切る必要がある</strong>。リンクの管理</td></tr>
-  <tr><td>Nix（bundlerEnv）</td><td>あり</td><td>その環境の gem だけ</td><td><strong>symlink（<code>/nix/store</code>）。実体はプロジェクトの外</strong></td><td><strong><code>gemset.nix</code> の生成と、Ruby の管理が別に要る。一部の gem（ネイティブ拡張、private な git の gem）で、個別の対応が要る</strong></td></tr>
-  <tr><td>scint（Bundler の代替）</td><td>あり</td><td>そのプロジェクトの gem だけ</td><td><strong><code>.bundle/</code>（置き場が変わる）</strong></td><td><strong>実験的。git の gem の置き方が Bundler と違い、通常の <code>bundle exec</code> が動かない。ネイティブ拡張が読み込めないことがあった</strong></td></tr>
-  <tr><td><strong>bundle-share</strong></td><td>あり（同じファイルシステムのとき）</td><td>その作業ディレクトリの gem だけ（clean の後）</td><td>プロジェクトの中（ハードリンク）</td><td>スクリプト1つ。ファイルを直接書き換えると、共有先にも反映される</td></tr>
-</table>
-
-<h2>なぜ自作したのか（検討して見送った方法）</h2>
+<h2 id="appendix">付録：ほかの方法との比較</h2>
 <p>
-  作る前に、既存の方法を順に試しました。求めた条件は次の 3 つです。
+  bundle-share を作る前に、既存の方法を順に試しました。求めた条件は次の 3 つです。
 </p>
 <ol>
-  <li><strong>ディスクと時間を共有する。</strong>作業ディレクトリ（worktree や、別々の clone）を作るたびに、同じ gem を取得・コンパイルし直さない。</li>
-  <li><strong>その作業ディレクトリの gem だけが見える。</strong><code>vendor/bundle</code> に、別のブランチの gem や古い版が混ざらない。
-    コードを読む人や AI のエージェントが、<code>vendor/bundle</code> を開いたときに、いま使っている版だけを見られるようにするため。</li>
+  <li><strong>共有できる。</strong>作業ディレクトリ（worktree や、別々の clone）を作るたびに、同じ gem を取得、コンパイルし直さない。</li>
+  <li><strong>その作業ディレクトリの gem だけが見える。</strong><code>vendor/bundle</code> に、別のブランチの gem や古いバージョンが混ざらない。コードを読む人や AI のエージェントが、<code>vendor/bundle</code> を開いたときに、いま使っているバージョンだけを見られるようにするため。</li>
   <li><strong>いつもの Bundler のまま。</strong>標準の置き場と構造で、<code>bundle exec</code>、git の gem（private を含む）、ネイティブ拡張が、そのまま動く。</li>
 </ol>
+
+<table class="judge">
+  <tr>
+    <th>方法</th>
+    <th>① 共有できる</th>
+    <th>② その作業ディレクトリの gem だけが見える</th>
+    <th>③ いつもの Bundler のまま</th>
+    <th>つまずいた点</th>
+  </tr>
+  <tr>
+    <td>そのまま（作業ディレクトリごとに install）</td>
+    <td class="mk ng">×</td><td class="mk ok">○</td><td class="mk ok">○</td>
+    <td>共有されない。作業ディレクトリごとに取得とコンパイルをし直すので遅く、ディスクも作業ディレクトリの数だけ増える</td>
+  </tr>
+  <tr>
+    <td><code>BUNDLE_PATH</code> を共通の場所に</td>
+    <td class="mk ok">○</td><td class="mk ng">×</td><td class="mk ok">○</td>
+    <td>全ブランチの gem が混ざる。<code>BUNDLE_CLEAN=true</code> のままだと、あるブランチの <code>bundle install</code> がほかのブランチの gem を消す。clean を切ると、gem は溜まり続ける</td>
+  </tr>
+  <tr>
+    <td><code>vendor/bundle</code> を共通の場所へ symlink</td>
+    <td class="mk ok">○</td><td class="mk ng">×</td><td class="mk warn">△</td>
+    <td>上と同じく、混ざる問題と clean の問題が出る。gem ごとに symlink を張って見える範囲を絞る案は、Bundler が書き込む場所を毎回組み直す必要があり、構造が崩れやすい</td>
+  </tr>
+  <tr>
+    <td>Nix（bundlerEnv）</td>
+    <td class="mk ok">○</td><td class="mk ok">○</td><td class="mk warn">△</td>
+    <td><code>gemset.nix</code> の生成、<strong>private な git の gem の取得、ネイティブ拡張のビルド、Ruby のバージョン固定で、個別の対応が要る</strong>。プロジェクトの中は <code>/nix/store</code> への symlink になる</td>
+  </tr>
+  <tr>
+    <td>scint（Bundler の代替）</td>
+    <td class="mk ok">○</td><td class="mk ok">○</td><td class="mk ng">×</td>
+    <td>git の gem の置き方が Bundler と違い、通常の <code>bundle exec</code> が失敗した。ネイティブ拡張も使える状態にならなかった。置き場も <code>.bundle/</code> に変わる</td>
+  </tr>
+  <tr class="self">
+    <td>bundle-share</td>
+    <td class="mk ok">○</td><td class="mk ok">○</td><td class="mk ok">○</td>
+    <td>同じファイルシステムの中でだけ共有できる。gem のファイルを直接書き換えると、共有先にも反映される</td>
+  </tr>
+</table>
+<p class="muted">
+  ○ は条件を満たす、△ は満たすが条件から外れる点がある、× は満たさない、を表します。作者の環境で試した結果にもとづく評価です。各方法の詳細は、次の節にあります。
+</p>
+
+<div class="tip">
+  <strong>読み方。</strong>
+  ほかの方法は、①〜③のどれかを満たせませんでした。共通の置き場は「見える範囲」（②）、Nix は「Bundler の標準の形」（③）、scint は「動作」（③）が、それぞれ問題になりました。
+  bundle-share は、Bundler の標準の構造はそのままにして、ファイルの実体だけをハードリンクで共有することで、3 つを同時に満たします。
+</div>
 <p class="muted">以下は、2026 年 12 月時点で、Linux（WSL2）、Ruby 3.4、git の gem を多く使う Rails アプリで試した結果です。</p>
 
 <h3>共通の置き場（<code>BUNDLE_PATH</code> を絶対パスに、または <code>vendor/bundle</code> を symlink に）</h3>
 <p>
   最も手軽な方法です。gem を 1 つの場所に集めれば、ディスクも時間も共有できます（条件 1）。
-  ただし、その場所には、<strong>すべてのブランチ・すべての版の gem が混ざります</strong>（条件 2 を満たさない）。
+  ただし、その場所には、すべてのブランチ、すべてのバージョンの gem が混ざります（条件 2 を満たしません）。
 </p>
 <ul>
-  <li>Bundler は <code>Gemfile.lock</code> にある gem だけを読み込むので、動作には問題ありません。混ざるのは「見え方」です。</li>
-  <li>問題は掃除です。<code>BUNDLE_CLEAN=true</code> のままだと、<strong>あるブランチの <code>bundle install</code> が、ほかのブランチで使っている gem を消します</strong>。
-    そのため <strong>clean を切る必要があり、gem は溜まり続けます</strong>。</li>
-  <li>gem ごとに symlink を張って、その作業ディレクトリの分だけを見せる案も考えました。ただし、Bundler が書き込む <code>gems/</code>、<code>specifications/</code>、
-    <code>extensions/</code>、<code>bundler/gems/</code> を、<strong>インストールのたびに組み直す必要があります</strong>。<strong>新しく入った gem はプロジェクト側に実体ができてしまい、構造が壊れやすい</strong>ため見送りました。</li>
+  <li>Bundler は <code>Gemfile.lock</code> にある gem だけを読み込むので、動作には問題ありません。混ざるのは見え方です。</li>
+  <li>問題は掃除です。<code>BUNDLE_CLEAN=true</code> のままだと、あるブランチの <code>bundle install</code> が、ほかのブランチで使っている gem を消します。そのため clean を切る必要があり、gem は溜まり続けます。</li>
+  <li>gem ごとに symlink を張って、その作業ディレクトリの分だけを見せる案も考えました。ただし、Bundler が書き込む <code>gems/</code>、<code>specifications/</code>、<code>extensions/</code>、<code>bundler/gems/</code> を、インストールのたびに組み直す必要があります。新しく入った gem はプロジェクト側に実体ができてしまい、構造が崩れやすいため見送りました。</li>
 </ul>
 
 <h3>Nix（bundix + bundlerEnv）</h3>
@@ -402,57 +525,44 @@ bundle-share prune -n      <span class="cmt"># 掃除の対象を確認（-n な
   実際に、gem 約 310 個の Rails アプリで、環境を組み立てるところまで試しました。動きましたが、次の手間が残りました。
 </p>
 <ul>
-  <li><strong><code>gemset.nix</code> の生成が、そのままでは通らなかった。</strong>
-    <code>Gemfile</code> の <code>platforms: [:mri, :windows]</code> 指定で、bundix（2.5）が <code>Cannot convert to nix: nil</code> で止まりました。PoC では、指定を外したコピーで回避しました。</li>
-  <li><strong>private な git の gem の取得に、回避策が要った。</strong>
-    取得に使う <code>nix-prefetch-git</code> が <code>HOME</code> を差し替えるため、git の認証情報（credential helper）が見つからず、失敗しました。環境変数で git の設定を渡すと通りました。</li>
-  <li><strong>ネイティブ拡張の gem が、ビルドできなかった。</strong>
-    <code>gpgme</code>（2.0.24）が、nixpkgs の新しい <code>libgpgme</code> で削除された API を使っていて、コンパイルに失敗しました。古いライブラリを、gem ごとに指定する必要があります。</li>
-  <li><strong>Ruby の版の管理が、別に要る。</strong>
-    nixpkgs の Ruby は、<code>Gemfile</code> の <code>ruby</code> 指定と版が違い、nixpkgs-ruby で固定しました。また、<code>bundle exec ruby</code> は、PATH にある別の Ruby（rbenv）を先に拾いました。</li>
-  <li><strong>git の gem を更新するたびに、<code>gemset.nix</code> を作り直す。</strong>
-    ブランチを参照する gem は頻繁に revision が変わり、そのつど取得とハッシュの計算が走ります（スクリプトにまとめることはできます）。</li>
-  <li><strong>プロジェクトの中に見えるのは、<code>/nix/store</code> への symlink。</strong>
-    実体はプロジェクトの外にあり、Docker のサンドボックスなどで使うには、<code>/nix/store</code> の共有が別に必要です（条件 3 から遠い）。</li>
+  <li><code>gemset.nix</code> の生成が、そのままでは通りませんでした。<code>Gemfile</code> の <code>platforms: [:mri, :windows]</code> 指定で、bundix（2.5）が <code>Cannot convert to nix: nil</code> で止まりました。PoC では、指定を外したコピーで回避しました。</li>
+  <li>private な git の gem の取得に、回避策が要りました。取得に使う <code>nix-prefetch-git</code> が <code>HOME</code> を差し替えるため、git の認証情報（credential helper）が見つからず、失敗しました。環境変数で git の設定を渡すと通りました。</li>
+  <li>ネイティブ拡張の gem が、ビルドできませんでした。<code>gpgme</code>（2.0.24）が、nixpkgs の新しい <code>libgpgme</code> で削除された API を使っていて、コンパイルに失敗しました。古いライブラリを、gem ごとに指定する必要があります。</li>
+  <li>Ruby のバージョンの管理が、別に要りました。nixpkgs の Ruby は、<code>Gemfile</code> の <code>ruby</code> 指定とバージョンが違い、nixpkgs-ruby で固定しました。また、<code>bundle exec ruby</code> は、PATH にある別の Ruby（rbenv）を先に拾いました。</li>
+  <li>git の gem を更新するたびに、<code>gemset.nix</code> を作り直します。ブランチを参照する gem は頻繁に revision が変わり、そのつど取得とハッシュの計算が走ります（スクリプトにまとめることはできます）。</li>
+  <li>プロジェクトの中に見えるのは、<code>/nix/store</code> への symlink です。実体はプロジェクトの外にあり、Docker のサンドボックスなどで使うには、<code>/nix/store</code> の共有が別に必要です（条件 3 から遠くなります）。</li>
 </ul>
 <p>
-  得られるもの（Ruby 本体やシステムのライブラリまで固定できる）は大きい一方、目的が「作業ディレクトリ間で gem を共有する」だけなら、<strong>手間が見合わない</strong>と判断しました。
+  得られるもの（Ruby 本体やシステムのライブラリまで固定できる）は大きい一方、目的が「作業ディレクトリ間で gem を共有する」だけなら、手間が見合わないと判断しました。
 </p>
 
 <h3>scint（Bundler の代替。グローバルなキャッシュから、ハードリンクで展開）</h3>
 <p>
   <a href="https://github.com/tobi/scint">scint</a> は、bundle-share とほぼ同じ考え方の、実験的な Bundler の代替です。
   gem をグローバルなキャッシュに 1 回だけ用意し、プロジェクトへ clonefile / ハードリンク / コピーで展開します。キャッシュがある 2 回目のインストールは、約 12 秒でした。
-  ただし、0.8.0 で試したところ、次の理由で<strong>そのままは使えませんでした</strong>。
+  ただし、0.8.0 で試したところ、次の理由でそのままは使えませんでした。
 </p>
 <ul>
-  <li><strong>git の gem の置き方が、Bundler と違う。</strong>
-    git の gem が、通常の gem として <code>gems/&lt;名前&gt;-&lt;版&gt;</code> に置かれ、Bundler が期待する <code>bundler/gems/&lt;名前&gt;-&lt;revision&gt;</code> になりません。
-    そのため、通常の <code>bundle exec</code> が <code>is not yet checked out</code> で失敗しました。</li>
-  <li><strong>ネイティブ拡張が、使える状態にならなかった。</strong>
-    初回に 1 件のコンパイルが失敗しました（キャッシュ側とプロジェクト側が同じファイルになり、コピーが衝突）。
-    また、<code>scint exec</code> でも <code>bigdecimal.so</code> を読み込めず、<code>bcrypt</code> は「拡張がビルドされていない」と表示されました。</li>
-  <li><strong>展開先が <code>.bundle/</code>。</strong>
-    既存の設定（<code>path: vendor/bundle</code>）と置き場が変わります。</li>
+  <li>git の gem の置き方が、Bundler と違います。git の gem が、通常の gem として <code>gems/&lt;名前&gt;-&lt;バージョン&gt;</code> に置かれ、Bundler が期待する <code>bundler/gems/&lt;名前&gt;-&lt;revision&gt;</code> になりません。そのため、通常の <code>bundle exec</code> が <code>is not yet checked out</code> で失敗しました。</li>
+  <li>ネイティブ拡張が、使える状態になりませんでした。初回に 1 件のコンパイルが失敗しました（キャッシュ側とプロジェクト側が同じファイルになり、コピーが衝突）。また、<code>scint exec</code> でも <code>bigdecimal.so</code> を読み込めず、<code>bcrypt</code> は「拡張がビルドされていない」と表示されました。</li>
+  <li>展開先が <code>.bundle/</code> です。既存の設定（<code>path: vendor/bundle</code>）と置き場が変わります。</li>
 </ul>
-<p>
-  方向性は同じなので、これらが解消されれば、乗り換える価値があります。
-</p>
+<p>方向性は同じなので、これらが解消されれば、乗り換える価値があります。</p>
 
 <h3>rv（Rust 製の Ruby と gem の管理ツール）</h3>
 <p>
   <a href="https://github.com/spinel-coop/rv-dev">rv</a> は、Python の uv のような体験を Ruby で目指すツールで、Bundler の元開発者が関わっています。
-  調べた時点では、事前にコンパイルした Ruby の導入が中心でした。<strong>作業ディレクトリ間での gem の共有や、プロジェクトへの展開の方式は、確認できませんでした</strong>（試していません）。
+  調べた時点では、事前にコンパイルした Ruby の導入が中心でした。作業ディレクトリ間での gem の共有や、プロジェクトへの展開の方式は、確認できませんでした（試していません）。
 </p>
 
 <h3>結論</h3>
 <p>
-  3 つの条件をすべて満たすには、「Bundler の標準の構造はそのままにして、ファイルの実体だけをハードリンクで共有する」のが、最も小さな変更でした。
+  3 つの条件をすべて満たすには、Bundler の標準の構造はそのままにして、ファイルの実体だけをハードリンクで共有するのが、最も小さな変更でした。
   Bundler 自体には手を入れず、<code>bundle install</code> の前後に、キャッシュからの複製（seed）と、キャッシュへの反映（sync）を足しているだけです。
   そのため、bundle-share をやめるときは、リンクを消すだけで、<code>vendor/bundle</code> はそのまま使えます。
 </p>
 
 </main>
-<footer>bundle-share — MIT License</footer>
+<footer>bundle-share / MIT License</footer>
 </body>
 </html>
